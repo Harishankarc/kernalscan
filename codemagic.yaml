@@ -1,0 +1,67 @@
+# KernalScan CI on Codemagic (macOS build hosts).
+#
+# Neither workflow has a `triggering:` section, so nothing runs on push or
+# pull request. Start a build only by hand from the Codemagic UI.
+#
+#   ios-compile-check  needs no credentials. Proves the iOS app compiles.
+#                      Its output is UNSIGNED and cannot be installed.
+#   ios-adhoc-ipa      manual, needs a paid Apple Developer Program team and
+#                      signing files stored in Codemagic (never in this repo).
+#                      Output: an ad hoc IPA for registered devices only.
+#
+# Codemagic build minutes are billed beyond the free allowance; check current
+# pricing before starting a build.
+
+definitions:
+  env: &env
+    flutter: 3.44.0 # matches local; if Codemagic lacks it, use the nearest stable
+    xcode: latest
+    cocoapods: default
+  scripts:
+    - &checks
+      name: Dependencies, analysis and tests
+      script: |
+        flutter config --enable-swift-package-manager
+        flutter pub get --enforce-lockfile
+        flutter analyze
+        flutter test
+
+workflows:
+  ios-compile-check:
+    name: iOS compile check (unsigned, not installable)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      <<: *env
+    scripts:
+      - *checks
+      - name: Build iOS release without signing
+        script: flutter build ios --release --no-codesign
+    # No artifacts on purpose: an unsigned Runner.app cannot be installed
+    # on an iPhone, so publishing it would only invite confusion.
+
+  ios-adhoc-ipa:
+    name: Signed ad hoc IPA (manual)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      <<: *env
+      ios_signing:
+        # Codemagic fetches the matching Apple Distribution certificate and
+        # Ad Hoc profile uploaded under Team settings > codemagic.yaml settings
+        # > Code signing identities. Nothing secret lives in this file.
+        distribution_type: ad_hoc
+        bundle_identifier: com.kernalscape.kernalscan
+    scripts:
+      - *checks
+      - name: Apply provisioning profiles
+        script: xcode-project use-profiles
+      - name: Build ad hoc IPA
+        script: |
+          flutter build ipa --release \
+            --build-name=1.0.0 \
+            --build-number=$BUILD_NUMBER \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing: {} # no upload, email or store submission
